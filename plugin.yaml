@@ -1,0 +1,20 @@
+name: comfyui
+version: 3.0.0
+description: "Local image generation on a ComfyUI server: FLUX txt2img, FLUX Kontext edits with references, 4x model upscale (image_generate upscale=true), plus image_inpaint / image_remove_background / image_upscale tools and a `hermes img` CLI. Background removal via a rembg server. Saves to $HERMES_HOME/cache/images/."
+author: GuidoE
+license: MIT
+homepage: https://github.com/GuidoE/hermes-comfyui
+kind: backend
+requires_env:
+  - COMFYUI_URL
+optional_env:
+  - COMFYUI_UPSCALE_MODEL
+  - REMBG_URL
+  - COMFYUI_CHECKPOINT
+  - COMFYUI_KONTEXT_UNET
+  - COMFYUI_TIMEOUT
+provides_tools:
+  - image_inpaint
+  - image_remove_background
+  - image_upscale
+tags: [image, comfyui, flux, kontext, rembg, local]

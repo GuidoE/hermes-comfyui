@@ -74,6 +74,7 @@ class ComfyUIProvider(ImageGenProvider):
         }
 
     def capabilities(self) -> Dict[str, Any]:
+        ops.load_env_file()  # COMFYUI_* may live only in $HERMES_HOME/.env
         return {
             "modalities": ["text", "image"],
             "max_reference_images": cc.MAX_REFERENCE_IMAGES - 1,
@@ -141,6 +142,7 @@ class ComfyUIProvider(ImageGenProvider):
 
 def register(ctx) -> None:
     """Plugin entry point."""
+    ops.load_env_file()
     ctx.register_image_gen_provider(ComfyUIProvider())
     for name, schema, handler, emoji in TOOLS:
         ctx.register_tool(name=name, toolset=TOOLSET, schema=schema, handler=handler,
@@ -154,5 +156,3 @@ def register(ctx) -> None:
     if skill.exists():
         ctx.register_skill("image-toolkit", skill,
                            description="When to use image_generate vs image_inpaint / image_remove_background / image_upscale / hermes img")
-    # keep ops importable for tests / introspection
-    _ = ops

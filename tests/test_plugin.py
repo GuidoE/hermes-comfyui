@@ -114,3 +114,66 @@ def test_cli_parses_every_command():
                  ["upscale", "a.png"]):
         ns = parser.parse_args(argv)
         assert ns.func is cli.img_command and ns.img_command == argv[0]
+
+
+# --- the image_generate provider, with just enough of Hermes stubbed to import it ---
+
+def _load_provider(monkeypatch, saved_dir):
+    import base64 as b64
+    import importlib.util
+    import types
+
+    def save_url_image(url, **kwargs):  # what Hermes does with an address on the local network
+        raise ValueError(f"Image URL failed the SSRF safety check: {url}")
+
+    def save_b64_image(data, *, prefix="image", extension="png"):
+        path = saved_dir / f"{prefix}.{extension}"
+        path.write_bytes(b64.b64decode(data))
+        return path
+
+    hermes = types.ModuleType("agent.image_gen_provider")
+    hermes.DEFAULT_ASPECT_RATIO = "landscape"
+    hermes.ImageGenProvider = object
+    hermes.error_response = lambda **kw: {"success": False, **kw}
+    hermes.success_response = lambda **kw: {"success": True, **kw}
+    hermes.resolve_aspect_ratio = lambda ratio: ratio
+    hermes.save_url_image, hermes.save_b64_image = save_url_image, save_b64_image
+    monkeypatch.setitem(sys.modules, "agent", types.ModuleType("agent"))
+    monkeypatch.setitem(sys.modules, "agent.image_gen_provider", hermes)
+    spec = importlib.util.spec_from_file_location("comfy_pkg", ROOT / "__init__.py",
+                                                  submodule_search_locations=[str(ROOT)])
+    package = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "comfy_pkg", package)
+    spec.loader.exec_module(package)
+    return package
+
+
+def test_generate_saves_the_picture_from_a_comfyui_on_the_local_network(tmp_path, monkeypatch):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    picture = b"\x89PNG\r\n\x1a\nnot-really-a-picture"
+
+    class ComfyView(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.end_headers()
+            self.wfile.write(picture)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), ComfyView)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}"
+        monkeypatch.setenv("COMFYUI_URL", url)
+        package = _load_provider(monkeypatch, tmp_path)
+        monkeypatch.setattr(package.cc, "job_txt2img",
+                            lambda *a, **k: (url + "/view?filename=coco.png", {"prompt_id": "p"}))
+        result = package.ComfyUIProvider().generate("a red cube")
+        assert result["success"] is True, result.get("error")
+        assert Path(result["image"]).read_bytes() == picture
+    finally:
+        server.shutdown()

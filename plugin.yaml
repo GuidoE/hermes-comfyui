@@ -1,5 +1,5 @@
 name: comfyui
-version: 3.0.0
+version: 3.0.1
 description: "Local image generation on a ComfyUI server: FLUX txt2img, FLUX Kontext edits with references, 4x model upscale (image_generate upscale=true), plus image_inpaint / image_remove_background / image_upscale tools and a `hermes img` CLI. Background removal via a rembg server. Saves to $HERMES_HOME/cache/images/."
 author: GuidoE
 license: MIT

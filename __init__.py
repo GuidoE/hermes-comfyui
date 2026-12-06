@@ -15,6 +15,7 @@ Env vars are documented in ``comfy_client.py`` (``COMFYUI_URL`` is required).
 
 from __future__ import annotations
 
+import base64
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -29,12 +30,18 @@ from agent.image_gen_provider import (
     ImageGenProvider,
     error_response,
     resolve_aspect_ratio,
-    save_url_image,
+    save_b64_image,
     success_response,
 )
 
 logger = logging.getLogger(__name__)
 _HERE = Path(__file__).resolve().parent
+
+
+def _save_result(view: str, prefix: str) -> Path:
+    """`view` is on the operator's own COMFYUI_URL, so the plugin fetches it itself: Hermes'
+    URL downloader refuses a local address unless every private address is allowed."""
+    return save_b64_image(base64.b64encode(cc.fetch(view)).decode(), prefix=prefix)
 
 
 class ComfyUIProvider(ImageGenProvider):
@@ -122,7 +129,7 @@ class ComfyUIProvider(ImageGenProvider):
             return _err(f"ComfyUI backend error: {exc}")
 
         try:
-            local_path = save_url_image(view, prefix=prefix, max_bytes=200 * 1024 * 1024)
+            local_path = _save_result(view, prefix)
         except Exception as exc:  # noqa: BLE001
             return _err(f"Generated OK but failed to download from ComfyUI: {exc}")
 
@@ -130,7 +137,7 @@ class ComfyUIProvider(ImageGenProvider):
             # Kontext output is ~1 MP; honor the request with the model upscaler afterwards.
             try:
                 up_view, up_extra = cc.job_upscale(str(local_path))
-                local_path = save_url_image(up_view, prefix=prefix + "_up", max_bytes=200 * 1024 * 1024)
+                local_path = _save_result(up_view, prefix + "_up")
                 extra.update({"upscaled": True, "upscale_model": up_extra.get("model")})
             except cc.ComfyError as exc:
                 extra.update({"upscaled": False, "upscale_error": str(exc)})

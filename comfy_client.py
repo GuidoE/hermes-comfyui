@@ -364,13 +364,18 @@ def output_view_url(entry: dict) -> str:
     })
 
 
-def download(url: str, dest: Path, *, timeout: float = 120.0,
-             max_bytes: int = 200 * 1024 * 1024) -> Path:
-    dest.parent.mkdir(parents=True, exist_ok=True)
+def fetch(url: str, *, timeout: float = 120.0, max_bytes: int = 200 * 1024 * 1024) -> bytes:
     with urllib.request.urlopen(url, timeout=timeout) as resp:
         data = resp.read(max_bytes + 1)
     if len(data) > max_bytes:
         raise ComfyError(f"output larger than {max_bytes} bytes")
+    return data
+
+
+def download(url: str, dest: Path, *, timeout: float = 120.0,
+             max_bytes: int = 200 * 1024 * 1024) -> Path:
+    data = fetch(url, timeout=timeout, max_bytes=max_bytes)
+    dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(data)
     return dest
 

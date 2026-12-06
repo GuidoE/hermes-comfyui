@@ -119,33 +119,8 @@ def test_cli_parses_every_command():
 # --- the image_generate provider, with just enough of Hermes stubbed to import it ---
 
 def _load_provider(monkeypatch, saved_dir):
-    import base64 as b64
-    import importlib.util
-    import types
-
-    def save_url_image(url, **kwargs):  # what Hermes does with an address on the local network
-        raise ValueError(f"Image URL failed the SSRF safety check: {url}")
-
-    def save_b64_image(data, *, prefix="image", extension="png"):
-        path = saved_dir / f"{prefix}.{extension}"
-        path.write_bytes(b64.b64decode(data))
-        return path
-
-    hermes = types.ModuleType("agent.image_gen_provider")
-    hermes.DEFAULT_ASPECT_RATIO = "landscape"
-    hermes.ImageGenProvider = object
-    hermes.error_response = lambda **kw: {"success": False, **kw}
-    hermes.success_response = lambda **kw: {"success": True, **kw}
-    hermes.resolve_aspect_ratio = lambda ratio: ratio
-    hermes.save_url_image, hermes.save_b64_image = save_url_image, save_b64_image
-    monkeypatch.setitem(sys.modules, "agent", types.ModuleType("agent"))
-    monkeypatch.setitem(sys.modules, "agent.image_gen_provider", hermes)
-    spec = importlib.util.spec_from_file_location("comfy_pkg", ROOT / "__init__.py",
-                                                  submodule_search_locations=[str(ROOT)])
-    package = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, "comfy_pkg", package)
-    spec.loader.exec_module(package)
-    return package
+    from conftest import load_package
+    return load_package(monkeypatch, saved_dir)
 
 
 def test_generate_saves_the_picture_from_a_comfyui_on_the_local_network(tmp_path, monkeypatch):
@@ -308,16 +283,6 @@ def test_op_video_saves_the_clip_under_cache_videos(tmp_path, monkeypatch):
         assert (calls["width"], calls["height"]) == (832, 480)
     finally:
         server.shutdown()
-
-
-def test_video_tool_is_registered_and_reports_missing_files(tmp_path, monkeypatch):
-    assert "image_to_video" in [t[0] for t in tools.TOOLS]
-    props = tools.VIDEO_SCHEMA["parameters"]["properties"]
-    assert {"image_path", "prompt", "seconds"} <= set(props)
-    assert tools.VIDEO_SCHEMA["parameters"]["required"] == ["image_path", "prompt"]
-    monkeypatch.setenv("COMFYUI_URL", "http://127.0.0.1:1")
-    out = json.loads(tools.handle_video({"image_path": str(tmp_path / "nope.png"), "prompt": "x"}))
-    assert out["success"] is False and out["error_type"] == "invalid_input"
 
 
 def test_cli_parses_the_video_command():

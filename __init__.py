@@ -4,12 +4,15 @@ hermes-comfyui — local image generation for Hermes Agent on a ComfyUI server.
 Registers, in one plugin:
   * an ``image_gen`` provider named ``comfyui`` (FLUX txt2img, FLUX Kontext
     edits with up to 2 references, optional 4x upscale via ``upscale=true``);
-  * four tools in the ``image_gen`` toolset: ``image_inpaint``,
-    ``image_remove_background``, ``image_upscale``, ``image_to_video`` (Wan 2.1);
+  * a ``video_gen`` provider named ``comfyui`` (Wan 2.1 image-to-video, and
+    text-to-video through a FLUX first frame; Hermes' ``video_generate`` tool);
+  * three tools in the ``image_gen`` toolset: ``image_inpaint``,
+    ``image_remove_background``, ``image_upscale``;
   * the ``hermes img`` CLI;
   * a bundled skill ``comfyui:image-toolkit`` (``skill_view("comfyui:image-toolkit")``).
 
-Enable with ``plugins.enabled: [comfyui]`` and ``image_gen.provider: comfyui``.
+Enable with ``plugins.enabled: [comfyui]``, ``image_gen.provider: comfyui`` and
+``video_gen.provider: comfyui`` (with the ``video_gen`` toolset on).
 Env vars are documented in ``comfy_client.py`` (``COMFYUI_URL`` is required).
 """
 
@@ -24,6 +27,7 @@ from . import comfy_client as cc
 from . import ops
 from .cli import img_command, register_cli
 from .tools import TOOLS, TOOLSET, check_available
+from .video_provider import ComfyUIVideoProvider
 
 from agent.image_gen_provider import (
     DEFAULT_ASPECT_RATIO,
@@ -151,11 +155,12 @@ def register(ctx) -> None:
     """Plugin entry point."""
     ops.load_env_file()
     ctx.register_image_gen_provider(ComfyUIProvider())
+    ctx.register_video_gen_provider(ComfyUIVideoProvider())
     for name, schema, handler, emoji in TOOLS:
         ctx.register_tool(name=name, toolset=TOOLSET, schema=schema, handler=handler,
                           check_fn=check_available, requires_env=["COMFYUI_URL"], emoji=emoji)
     ctx.register_cli_command(
-        name="img", help="Local image ops: txt2img, edit, inpaint, rembg, upscale, video",
+        name="img", help="Local image and video ops: txt2img, edit, inpaint, rembg, upscale, video",
         setup_fn=register_cli, handler_fn=img_command,
         description="FLUX / Kontext / rembg / upscale / Wan video on the ComfyUI server. See: hermes img --help",
     )

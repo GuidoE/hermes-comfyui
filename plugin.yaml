@@ -1,6 +1,6 @@
 name: comfyui
-version: 3.1.0
-description: "Local image generation on a ComfyUI server: FLUX txt2img, FLUX Kontext edits with references, 4x model upscale (image_generate upscale=true), plus image_inpaint / image_remove_background / image_upscale tools, image_to_video (Wan 2.1 image-to-video, 1-5 s mp4) and a `hermes img` CLI. Background removal via a rembg server. Saves to $HERMES_HOME/cache/images/ and cache/videos/."
+version: 3.2.0
+description: "Local image and video generation on a ComfyUI server: FLUX txt2img, FLUX Kontext edits with references, 4x model upscale (image_generate upscale=true), plus image_inpaint / image_remove_background / image_upscale tools, a video_gen provider for the native video_generate tool (Wan 2.1 image-to-video, text-to-video through a FLUX first frame, 1-5 s mp4) and a `hermes img` CLI. Background removal via a rembg server."
 author: GuidoE
 license: MIT
 homepage: https://github.com/GuidoE/hermes-comfyui
@@ -19,9 +19,9 @@ optional_env:
   - COMFYUI_VIDEO_VAE
   - COMFYUI_VIDEO_STEPS
   - COMFYUI_VIDEO_TIMEOUT
+  - COMFYUI_VIDEO_TOOL_BUDGET
 provides_tools:
   - image_inpaint
   - image_remove_background
   - image_upscale
-  - image_to_video
 tags: [image, video, comfyui, flux, kontext, wan, rembg, local]

@@ -27,6 +27,8 @@ Environment:
     COMFYUI_VIDEO_VAE         models/vae  (default: wan_2.1_vae.safetensors)
     COMFYUI_VIDEO_STEPS       Wan sampler steps (default: 4, matches the LoRA)
     COMFYUI_VIDEO_TIMEOUT     Per-clip wall clock budget, seconds (default: 900)
+    COMFYUI_VIDEO_TOOL_BUDGET Wall clock budget for one agent video_generate call, seconds
+                              (default: 400; Hermes abandons a tool call after 420 s)
 """
 
 from __future__ import annotations
@@ -121,6 +123,25 @@ def new_seed() -> int:
 def video_frames(seconds: float) -> int:
     """Wan wants 4n+1 frames; this is the closest to ``seconds`` at VIDEO_FPS."""
     return 4 * round(seconds * VIDEO_FPS / 4) + 1
+
+
+def shape_for_ratio(ratio: Any) -> str:
+    """'16:9' / '9:16' / '1:1' (any W:H) -> the ASPECT_SIZES / VIDEO_SIZES key; unknown -> landscape."""
+    try:
+        w, h = str(ratio).split(":")
+        value = float(w) / float(h)
+    except (ValueError, ZeroDivisionError):
+        return "landscape"
+    return "landscape" if value > 1.2 else "portrait" if value < 1 / 1.2 else "square"
+
+
+def aspect_label(width: int, height: int) -> str:
+    """The aspect ratio a Wan bucket stands for, as Hermes spells it."""
+    return {"landscape": "16:9", "portrait": "9:16", "square": "1:1"}[shape_for_ratio(f"{width}:{height}")]
+
+
+def video_tool_budget() -> float:
+    return env_float("COMFYUI_VIDEO_TOOL_BUDGET", 400.0)
 
 
 def video_size(width: int, height: int) -> Tuple[int, int]:
@@ -485,7 +506,8 @@ def kontext_settings() -> Dict[str, Any]:
 
 
 def job_txt2img(prompt: str, aspect_ratio: str, *, negative: str = "",
-                upscale: bool = False, seed: Optional[int] = None) -> Tuple[str, dict]:
+                upscale: bool = False, seed: Optional[int] = None,
+                timeout: Optional[float] = None) -> Tuple[str, dict]:
     width, height = ASPECT_SIZES.get(aspect_ratio, ASPECT_SIZES["landscape"])
     upscale_model = None
     if upscale:
@@ -501,7 +523,7 @@ def job_txt2img(prompt: str, aspect_ratio: str, *, negative: str = "",
         seed=new_seed() if seed is None else seed,
         negative=negative, upscale_model=upscale_model,
     )
-    prompt_id, entry = run_workflow(wf)
+    prompt_id, entry = run_workflow(wf, timeout=timeout)
     return output_view_url(entry), {"prompt_id": prompt_id, "width": width,
                                     "height": height, "upscaled": bool(upscale_model)}
 
@@ -526,22 +548,31 @@ def job_upscale(source: str) -> Tuple[str, dict]:
     return output_view_url(entry), {"prompt_id": prompt_id, "model": upscale_model}
 
 
-def job_video(prompt: str, source: str, width: int, height: int, seconds: float, *,
-              seed: Optional[int] = None) -> Tuple[str, dict]:
-    """Animate ``source`` (a path) into an mp4. Blocks until the clip is saved."""
-    name = upload_source(source)
+def job_video_from_image(prompt: str, image_name: str, width: int, height: int, seconds: float, *,
+                         seed: Optional[int] = None, negative: str = VIDEO_NEGATIVE,
+                         unet: Optional[str] = None,
+                         timeout: Optional[float] = None) -> Tuple[str, dict]:
+    """Animate an image already uploaded to ComfyUI (``image_name``) into an mp4."""
     frames = video_frames(seconds)
-    unet = env_str("COMFYUI_VIDEO_UNET", DEFAULT_VIDEO_UNET)
+    unet = unet or env_str("COMFYUI_VIDEO_UNET", DEFAULT_VIDEO_UNET)
     wf = build_wan_i2v(
-        prompt, name, width, height, frames,
+        prompt, image_name, width, height, frames,
         unet=unet,
         lora=env_str("COMFYUI_VIDEO_LORA", DEFAULT_VIDEO_LORA),
         clip=env_str("COMFYUI_VIDEO_CLIP", DEFAULT_VIDEO_CLIP),
         vae=env_str("COMFYUI_VIDEO_VAE", DEFAULT_VIDEO_VAE),
         steps=env_int("COMFYUI_VIDEO_STEPS", 4),
         seed=new_seed() if seed is None else seed,
+        negative=negative,
     )
-    prompt_id, entry = run_workflow(wf, timeout=env_float("COMFYUI_VIDEO_TIMEOUT", 900.0))
+    budget = timeout if timeout is not None else env_float("COMFYUI_VIDEO_TIMEOUT", 900.0)
+    prompt_id, entry = run_workflow(wf, timeout=budget)
     return output_view_url(entry), {"prompt_id": prompt_id, "model": unet, "width": width,
                                     "height": height, "frames": frames, "fps": VIDEO_FPS,
                                     "seconds": round((frames - 1) / VIDEO_FPS, 2)}
+
+
+def job_video(prompt: str, source: str, width: int, height: int, seconds: float, *,
+              seed: Optional[int] = None) -> Tuple[str, dict]:
+    """Animate ``source`` (a path or URL) into an mp4. Blocks until the clip is saved."""
+    return job_video_from_image(prompt, upload_source(source), width, height, seconds, seed=seed)

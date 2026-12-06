@@ -67,23 +67,6 @@ UPSCALE_SCHEMA = _schema(
 )
 
 
-VIDEO_SCHEMA = _schema(
-    "image_to_video",
-    "Animate a still image into a short MP4 (Wan 2.1 image-to-video on the local ComfyUI server, "
-    "480p class; the clip takes the source image's shape). Blocks until the clip is saved: 1 to 2 "
-    "minutes for 2 seconds, about 2.5 for 4 seconds in landscape. There is no text-to-video: for a clip from a "
-    "description, make the first frame with image_generate and animate that. The prompt describes "
-    "the MOTION (what moves, how, camera), not the picture.",
-    {
-        "image_path": _IMAGE_PATH,
-        "prompt": {"type": "string", "description": "The motion: what moves and how, plus any camera move."},
-        "seconds": {"type": "number", "description": "Clip length, 1 to 5 seconds (default 2)."},
-        "seed": {"type": "integer", "description": "Optional seed for reproducibility."},
-    },
-    required=["image_path", "prompt"],
-)
-
-
 def _run(fn, *a, **kw) -> str:
     try:
         return json.dumps(fn(*a, **kw))
@@ -109,17 +92,6 @@ def handle_upscale(args: Dict[str, Any], **_kw) -> str:
     return _run(ops.op_upscale, str(args.get("image_path", "")))
 
 
-def handle_video(args: Dict[str, Any], **_kw) -> str:
-    seconds = args.get("seconds")
-    try:
-        seconds = 2.0 if seconds is None else float(seconds)
-    except (TypeError, ValueError):
-        return json.dumps({"success": False, "error": f"seconds must be a number (got {seconds!r})",
-                           "error_type": "invalid_input"})
-    return _run(ops.op_video, str(args.get("image_path", "")), str(args.get("prompt", "")),
-                seconds=seconds, seed=args.get("seed"))
-
-
 def check_available() -> bool:
     """Tools are offered only when the ComfyUI server is configured."""
     return bool(cc.base_url())
@@ -129,5 +101,4 @@ TOOLS = (
     ("image_inpaint", INPAINT_SCHEMA, handle_inpaint, "🩹"),
     ("image_remove_background", REMBG_SCHEMA, handle_rembg, "✂️"),
     ("image_upscale", UPSCALE_SCHEMA, handle_upscale, "🔍"),
-    ("image_to_video", VIDEO_SCHEMA, handle_video, "🎬"),
 )

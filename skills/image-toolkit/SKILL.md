@@ -1,6 +1,6 @@
 ---
 name: image-toolkit
-description: Make, edit, cut out, upscale and animate images on the local ComfyUI server (FLUX + Kontext + rembg + Wan video) — which tool to use for what.
+description: Make, edit, cut out, upscale images and make short videos on the local ComfyUI server (FLUX + Kontext + rembg + Wan video) — which tool to use for what.
 ---
 
 # Image toolkit (local ComfyUI)
@@ -16,9 +16,9 @@ All image work runs on the local ComfyUI server (FLUX dev, FLUX Kontext) and the
 | Change only one region, keep the rest pixel-identical | `image_inpaint` with a mask PNG (white = change). Build the mask with Pillow first. |
 | Transparent cutout | `image_remove_background` → real RGBA PNG. Never ask the model for "transparent background". |
 | Bigger file for print | `image_upscale` (4x, deterministic). |
-| A short clip from a still image | `image_to_video` with `image_path`, a `prompt` describing the **motion** (what moves, how, any camera move) and `seconds` (1-5, default 2). Saves an mp4. |
+| A short clip, from a picture or from words | `video_generate` (see Video below). Saves an mp4. |
 
-Same operations from a shell: `hermes img txt2img|edit|inpaint|rembg|upscale|video …` (prints one JSON line with the output path).
+Same operations from a shell: `hermes img txt2img|edit|inpaint|rembg|upscale|video …` (prints one JSON line with the output path; `video` is picture-to-video only).
 
 ## Rules of thumb
 - Diffusion models get exact text and tiny glyphs wrong. Check spelling in the output; when exact wording matters, generate the art without text and add lettering deterministically with Pillow.
@@ -28,8 +28,10 @@ Same operations from a shell: `hermes img txt2img|edit|inpaint|rembg|upscale|vid
 - On `connection_error`, say the image server is down rather than improvising a substitute.
 
 ## Video
-- There is no text-to-video. For a clip from a description: `image_generate` the first frame, look at it, then `image_to_video` it.
-- The clip takes the source image's shape at 480p (square, landscape or portrait) at 16 fps. A 2 s square clip takes 1-2 minutes (the first call after idle is slower while models load); a 4 s landscape clip about 2.5 minutes. The call blocks until the clip is saved, so tell the user it will take a few minutes before you start.
-- Write the prompt as motion: "the cube rotates slowly, steady camera", not a description of the picture. One main movement per clip works best; people, hands and text drift.
-- Deliver with `MEDIA:/absolute/path.mp4`. Output is under `$HERMES_HOME/cache/videos/`.
+`video_generate` runs on this server too (Wan 2.1, 480p, 16 fps, 1-5 s). The tool says `image_url` is a public URL; here an absolute local path works as well.
+- **From a picture:** `image_url` = the picture, `prompt` = the **motion** (what moves, how, any camera move), `duration` = 1-5 seconds (default 2). The clip takes the picture's shape.
+- **From words only:** just `prompt`, describing the scene and its motion, and `aspect_ratio` (`16:9`, `9:16` or `1:1`). The plugin draws a first frame with FLUX from that prompt and animates it. When the look of the first frame matters, `image_generate` it yourself, check it, then animate it with `image_url`.
+- A 2 s clip takes about 1-2 minutes (the first call after idle is slower while models load); 4 s landscape about 2.5 minutes; words-only adds the first frame. The call blocks until the clip is saved, so tell the user it will take a few minutes before you start. Hermes cuts a tool call off at 7 minutes, and the plugin stops at about 6.5 with a `timeout` error, so prefer shorter clips.
+- Write motion, not a description of the picture: "the cube rotates slowly, steady camera". One main movement per clip works best; people, hands and text drift. `negative_prompt` adds to a built-in list (blur, flicker, watermark).
+- Deliver with `MEDIA:` and the `video` path from the result (an absolute path under `$HERMES_HOME/cache/generated/videos/`).
 - On `timeout`, the job may still finish on the server; say so rather than starting a second one straight away.

@@ -6,12 +6,15 @@ on a self-hosted [ComfyUI](https://github.com/comfyanonymous/ComfyUI) server. On
 - **`image_gen` provider `comfyui`** — FLUX dev text-to-image, FLUX Kontext
   edits with up to 2 reference images (`image_url` + `reference_image_urls`),
   optional 4x model upscale (`upscale: true`).
+- **`video_gen` provider `comfyui`** — Hermes' native `video_generate` tool:
+  1-5 s mp4 clips, Wan 2.1 image-to-video (`image_url`), and text-to-video
+  through a FLUX first frame drawn from the same prompt. Needs the `video_gen`
+  toolset on and `video_gen.provider: comfyui`.
 - **Tools** in the `image_gen` toolset: `image_inpaint` (masked Kontext edit,
   rest of the image stays pixel-identical), `image_remove_background` (RGBA
-  cutout via a rembg server, BiRefNet), `image_upscale` (4x-UltraSharp),
-  `image_to_video` (animate a still into a 1-5 s mp4, Wan 2.1 image-to-video;
-  no text-to-video, make the first frame with `image_generate`).
-- **`hermes img`** CLI: `txt2img`, `edit`, `inpaint`, `rembg`, `upscale`, `video`.
+  cutout via a rembg server, BiRefNet), `image_upscale` (4x-UltraSharp).
+- **`hermes img`** CLI: `txt2img`, `edit`, `inpaint`, `rembg`, `upscale`, `video`
+  (picture to clip).
 - **Bundled skill** `comfyui:image-toolkit` (`skill_view("comfyui:image-toolkit")`).
 
 ## Install
@@ -24,6 +27,8 @@ Then in `~/.hermes/config.yaml`:
 
 ```yaml
 image_gen:
+  provider: comfyui
+video_gen:
   provider: comfyui
 plugins:
   enabled:
@@ -64,9 +69,14 @@ Filenames are overridable via `COMFYUI_CHECKPOINT`, `COMFYUI_KONTEXT_UNET`,
 
 Video: `COMFYUI_VIDEO_UNET`, `COMFYUI_VIDEO_LORA`, `COMFYUI_VIDEO_CLIP`,
 `COMFYUI_VIDEO_VAE`, `COMFYUI_VIDEO_STEPS` (default 4) and `COMFYUI_VIDEO_TIMEOUT`
-(default 900 s). A clip is 16 fps and takes the source image's shape at 480p
-(480x480, 832x480 or 480x832). On a 24 GB card shared with other models, a 2 s
-square clip took 64 s warm (about 2 minutes on a cold start) and a 4 s landscape clip 141 s. The tool saves to `$HERMES_HOME/cache/videos/`.
+(default 900 s, used by `hermes img video`). A clip is 16 fps and takes the source
+image's shape at 480p (480x480, 832x480 or 480x832); words-only clips follow
+`aspect_ratio` through the first frame. On a 24 GB card shared with other models, a 2 s
+square clip took 64 s warm (about 2 minutes on a cold start) and a 4 s landscape clip 141 s.
+`video_generate` blocks until the clip is saved, and Hermes cuts a tool call off after
+420 s, so the provider stops at `COMFYUI_VIDEO_TOOL_BUDGET` (default 400 s) with a `timeout`
+error instead of leaving an orphaned job. Hermes saves provider clips to
+`$HERMES_HOME/cache/generated/videos/`; `hermes img video` saves to `$HERMES_HOME/cache/videos/`.
 
 `REMBG_URL` points at any [`rembg s`](https://github.com/danielgatis/rembg)
 server (`POST /api/remove`). A GPU-first / CPU-fallback container recipe lives
@@ -76,7 +86,8 @@ uses a locally installed `rembg` (`pip install rembg` in the Hermes venv).
 ## Layout
 
 ```
-__init__.py        register(): provider + tools + CLI + skill
+__init__.py        register(): providers + tools + CLI + skill
+video_provider.py  the video_gen provider (Wan 2.1, FLUX first frame)
 comfy_client.py    ComfyUI HTTP client and graph builders (no Hermes imports)
 ops.py             pure operations used by tools and CLI
 tools.py           tool schemas and handlers

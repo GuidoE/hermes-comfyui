@@ -280,3 +280,20 @@ def test_read_image_source_stops_at_the_cap(tmp_path):
         assert flat.read_image_source(str(path), max_bytes=20)[0] == b"x" * 20
     finally:
         server.shutdown()
+
+
+def test_the_cap_holds_when_the_file_size_lies(tmp_path, monkeypatch):
+    """A file can grow after the size check, or report 0 (procfs-style): the read itself is bounded."""
+    import os
+
+    import comfy_client as flat
+
+    path = tmp_path / "grows.bin"
+    path.write_bytes(b"x" * 20)
+    real = os.stat(path)
+    liar = os.stat_result((real.st_mode, real.st_ino, real.st_dev, real.st_nlink, real.st_uid,
+                           real.st_gid, 0, int(real.st_atime), int(real.st_mtime), int(real.st_ctime)))
+    monkeypatch.setattr(flat.Path, "stat", lambda self, **kw: liar)
+    with pytest.raises(flat.ComfyError) as err:
+        flat.read_image_source(str(path), max_bytes=10)
+    assert err.value.error_type == "invalid_input"

@@ -382,9 +382,13 @@ def read_image_source(src: str, timeout: float = 60.0, max_bytes: Optional[int] 
     p = Path(s).expanduser()
     if not p.is_file():
         raise ComfyError(f"image not found: {s}", "invalid_input")
-    if p.stat().st_size > limit:
+    if p.stat().st_size > limit:   # fast refusal; the bounded read below is what enforces the cap
         raise too_big()
-    return p.read_bytes(), p.name
+    with p.open("rb") as handle:
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise too_big()
+    return data, p.name
 
 
 def upload_image(data: bytes, filename: str, *, subfolder: str = UPLOAD_SUBFOLDER,

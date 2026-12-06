@@ -231,3 +231,52 @@ def test_the_clip_job_builds_the_wan_graph_with_the_negative(monkeypatch):
     assert any(n["class_type"] == "UNETLoader" and n["inputs"]["unet_name"] == "wan_custom.safetensors" for n in nodes)
     assert any(n["class_type"] == "CLIPTextEncode" and n["inputs"]["text"].endswith("people") for n in nodes)
     assert any(n["class_type"] == "WanImageToVideo" and n["inputs"]["length"] == 33 for n in nodes)
+
+
+# --- the source image comes from the agent: bound it and prove it is a picture before it leaves the box ---
+
+def test_a_source_that_is_not_an_image_is_refused_before_upload(world, tmp_path):
+    notes = tmp_path / "notes.txt"
+    notes.write_text("TOKEN=do-not-upload")
+    result = world.provider.generate("a flag waves", image_url=str(notes))
+    assert result["success"] is False and result["error_type"] == "invalid_input"
+    assert world.uploads == [] and "do-not-upload" not in json.dumps(result)
+
+
+def test_an_oversized_source_is_refused_before_upload(world, tmp_path, monkeypatch):
+    pic = tmp_path / "big.png"
+    pic.write_bytes(_png(64, 64))
+    monkeypatch.setattr(world.cc, "MAX_SOURCE_BYTES", 10)
+    result = world.provider.generate("a flag waves", image_url=str(pic))
+    assert result["success"] is False and result["error_type"] == "invalid_input"
+    assert world.uploads == []
+
+
+def test_read_image_source_stops_at_the_cap(tmp_path):
+    import base64
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    import comfy_client as flat
+
+    path = tmp_path / "a.bin"
+    path.write_bytes(b"x" * 20)
+    data_url = "data:image/png;base64," + base64.b64encode(b"x" * 20).decode()
+
+    class Big(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200); self.end_headers(); self.wfile.write(b"x" * 20)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Big)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        for src in (str(path), data_url, f"http://127.0.0.1:{server.server_port}/a.png"):
+            with pytest.raises(flat.ComfyError) as err:
+                flat.read_image_source(src, max_bytes=10)
+            assert err.value.error_type == "invalid_input", src
+        assert flat.read_image_source(str(path), max_bytes=20)[0] == b"x" * 20
+    finally:
+        server.shutdown()

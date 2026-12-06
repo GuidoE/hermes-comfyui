@@ -42,13 +42,20 @@ def _seconds(value: Any) -> int:
     return max(MIN_SECONDS, min(MAX_SECONDS, seconds))
 
 
-def _image_shape(data: bytes) -> Optional[tuple]:
-    """(width, height) of encoded image bytes, or None when they cannot be read."""
+def _image_size(data: bytes) -> tuple:
+    """(width, height) of encoded image bytes. Raises ComfyError unless they decode as a picture:
+    the source comes from the agent, so nothing else is uploaded to the server."""
     try:
         from PIL import Image
-        return Image.open(io.BytesIO(data)).size
-    except Exception:  # noqa: BLE001 - an unreadable format falls back to the requested ratio
-        return None
+    except ImportError as exc:
+        raise cc.ComfyError(f"Pillow is required to check the source image: {exc}", "not_configured")
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            image.verify()
+        with Image.open(io.BytesIO(data)) as image:
+            return image.size
+    except Exception as exc:  # noqa: BLE001 - any decode failure means it is not a picture
+        raise cc.ComfyError(f"the source is not a readable image ({type(exc).__name__})", "invalid_input")
 
 
 class ComfyUIVideoProvider(VideoGenProvider):
@@ -143,9 +150,9 @@ class ComfyUIVideoProvider(VideoGenProvider):
                 except cc.ComfyError:
                     raise
                 except Exception as exc:  # noqa: BLE001 - a dead URL is the caller's input problem
-                    raise cc.ComfyError(f"could not read the source image: {exc}", "invalid_input")
-                size = _image_shape(data)
-                width, height = cc.video_size(*size) if size else cc.VIDEO_SIZES[shape]
+                    logger.debug("[ComfyUI] source image unreadable", exc_info=True)
+                    raise cc.ComfyError(f"could not read the source image ({type(exc).__name__})", "invalid_input")
+                width, height = cc.video_size(*_image_size(data))
             else:
                 view, frame = cc.job_txt2img(prompt, shape, negative=negative,
                                              timeout=max(MIN_CLIP_BUDGET, budget - (time.monotonic() - started)))

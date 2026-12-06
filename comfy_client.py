@@ -61,6 +61,7 @@ VIDEO_MIN_SECONDS = 1.0
 VIDEO_NEGATIVE = "blurry, distorted, flickering, jittery, low quality, watermark, text"
 UPLOAD_SUBFOLDER = "coco_in"
 MAX_REFERENCE_IMAGES = 3
+MAX_SOURCE_BYTES = 50 * 1024 * 1024   # a source image from a path or URL is read into memory
 
 # FLUX-friendly dimensions (multiples of 16, ~1MP — fast iteration sizes).
 ASPECT_SIZES: Dict[str, Tuple[int, int]] = {
@@ -348,19 +349,32 @@ def is_available(timeout: float = 5.0) -> bool:
         return False
 
 
-def read_image_source(src: str, timeout: float = 60.0) -> Tuple[bytes, str]:
-    """Return (bytes, filename) for a local path, http(s) URL, or data: URL."""
+def read_image_source(src: str, timeout: float = 60.0, max_bytes: Optional[int] = None) -> Tuple[bytes, str]:
+    """Return (bytes, filename) for a local path, http(s) URL, or data: URL.
+    Refuses anything larger than ``max_bytes`` (default MAX_SOURCE_BYTES) without reading it all."""
+    limit = MAX_SOURCE_BYTES if max_bytes is None else max_bytes
+
+    def too_big() -> ComfyError:
+        return ComfyError(f"source image is larger than {limit} bytes", "invalid_input")
+
     s = (src or "").strip()
     if not s:
         raise ComfyError("empty image source", "invalid_input")
     if s.startswith("data:"):
         header, _, b64 = s.partition(",")
         ext = mimetypes.guess_extension(header[5:].split(";")[0]) or ".png"
-        return base64.b64decode(b64), f"inline{ext}"
+        if len(b64) > limit * 4 // 3 + 4:
+            raise too_big()
+        data = base64.b64decode(b64)
+        if len(data) > limit:
+            raise too_big()
+        return data, f"inline{ext}"
     if s.startswith(("http://", "https://")):
         req = urllib.request.Request(s, headers={"User-Agent": "coco-comfyui/2"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = resp.read()
+            data = resp.read(limit + 1)
+        if len(data) > limit:
+            raise too_big()
         name = os.path.basename(urllib.parse.urlparse(s).path) or "remote.png"
         return data, name
     if s.startswith("file://"):
@@ -368,6 +382,8 @@ def read_image_source(src: str, timeout: float = 60.0) -> Tuple[bytes, str]:
     p = Path(s).expanduser()
     if not p.is_file():
         raise ComfyError(f"image not found: {s}", "invalid_input")
+    if p.stat().st_size > limit:
+        raise too_big()
     return p.read_bytes(), p.name
 
 

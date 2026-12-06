@@ -177,3 +177,37 @@ def test_generate_saves_the_picture_from_a_comfyui_on_the_local_network(tmp_path
         assert Path(result["image"]).read_bytes() == picture
     finally:
         server.shutdown()
+
+
+def test_a_finished_edit_survives_a_failed_upscale_download(tmp_path, monkeypatch):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    picture = b"\x89PNG\r\n\x1a\nthe-edit"
+
+    class ComfyView(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(picture)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), ComfyView)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}"
+        monkeypatch.setenv("COMFYUI_URL", url)
+        package = _load_provider(monkeypatch, tmp_path)
+        monkeypatch.setattr(package.cc, "job_kontext_edit",
+                            lambda *a, **k: (url + "/view?filename=edit.png", {}))
+        # Nothing listens on port 9: the upscaled picture cannot be fetched.
+        monkeypatch.setattr(package.cc, "job_upscale",
+                            lambda *a, **k: ("http://127.0.0.1:9/view?filename=up.png", {"model": "m"}))
+        result = package.ComfyUIProvider().generate("make it blue", image_url="cube.png", upscale=True)
+        assert result["success"] is True, result.get("error")
+        assert result["extra"]["upscaled"] is False
+        assert Path(result["image"]).read_bytes() == picture
+    finally:
+        server.shutdown()

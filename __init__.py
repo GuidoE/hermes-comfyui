@@ -139,7 +139,7 @@ class ComfyUIProvider(ImageGenProvider):
                 up_view, up_extra = cc.job_upscale(str(local_path))
                 local_path = _save_result(up_view, prefix + "_up")
                 extra.update({"upscaled": True, "upscale_model": up_extra.get("model")})
-            except cc.ComfyError as exc:
+            except Exception as exc:  # noqa: BLE001 - the edit is done; a failed upscale must not lose it
                 extra.update({"upscaled": False, "upscale_error": str(exc)})
 
         return success_response(image=str(local_path), model=model, prompt=prompt,

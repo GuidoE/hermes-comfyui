@@ -4,8 +4,8 @@ hermes-comfyui — local image generation for Hermes Agent on a ComfyUI server.
 Registers, in one plugin:
   * an ``image_gen`` provider named ``comfyui`` (FLUX txt2img, FLUX Kontext
     edits with up to 2 references, optional 4x upscale via ``upscale=true``);
-  * three tools in the ``image_gen`` toolset: ``image_inpaint``,
-    ``image_remove_background``, ``image_upscale``;
+  * four tools in the ``image_gen`` toolset: ``image_inpaint``,
+    ``image_remove_background``, ``image_upscale``, ``image_to_video`` (Wan 2.1);
   * the ``hermes img`` CLI;
   * a bundled skill ``comfyui:image-toolkit`` (``skill_view("comfyui:image-toolkit")``).
 
@@ -155,9 +155,9 @@ def register(ctx) -> None:
         ctx.register_tool(name=name, toolset=TOOLSET, schema=schema, handler=handler,
                           check_fn=check_available, requires_env=["COMFYUI_URL"], emoji=emoji)
     ctx.register_cli_command(
-        name="img", help="Local image ops: txt2img, edit, inpaint, rembg, upscale",
+        name="img", help="Local image ops: txt2img, edit, inpaint, rembg, upscale, video",
         setup_fn=register_cli, handler_fn=img_command,
-        description="FLUX / Kontext / rembg / upscale on the ComfyUI server. See: hermes img --help",
+        description="FLUX / Kontext / rembg / upscale / Wan video on the ComfyUI server. See: hermes img --help",
     )
     skill = _HERE / "skills" / "image-toolkit" / "SKILL.md"
     if skill.exists():

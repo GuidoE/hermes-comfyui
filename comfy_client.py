@@ -19,6 +19,14 @@ Environment:
     COMFYUI_KONTEXT_GUIDANCE  Kontext FluxGuidance (default: 2.5)
     COMFYUI_UPSCALE_MODEL     models/upscale_models (e.g. 4x-UltraSharp.pth)
     COMFYUI_TIMEOUT           Per-job wall clock budget, seconds (default: 420)
+    COMFYUI_VIDEO_UNET        Wan image-to-video unet in models/diffusion_models
+                              (default: wan2.1_i2v_480p_14B_fp8_scaled.safetensors)
+    COMFYUI_VIDEO_LORA        Wan speed-up LoRA in models/loras, 4 steps at cfg 1
+                              (default: lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors)
+    COMFYUI_VIDEO_CLIP        models/clip (default: umt5_xxl_fp8_e4m3fn_scaled.safetensors)
+    COMFYUI_VIDEO_VAE         models/vae  (default: wan_2.1_vae.safetensors)
+    COMFYUI_VIDEO_STEPS       Wan sampler steps (default: 4, matches the LoRA)
+    COMFYUI_VIDEO_TIMEOUT     Per-clip wall clock budget, seconds (default: 900)
 """
 
 from __future__ import annotations
@@ -41,6 +49,14 @@ DEFAULT_KONTEXT_UNET = "flux1-dev-kontext_fp8_scaled.safetensors"
 DEFAULT_CLIP_L = "clip_l.safetensors"
 DEFAULT_T5 = "t5xxl_fp8_e4m3fn_scaled.safetensors"
 DEFAULT_VAE = "ae.safetensors"
+DEFAULT_VIDEO_UNET = "wan2.1_i2v_480p_14B_fp8_scaled.safetensors"
+DEFAULT_VIDEO_LORA = "lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors"
+DEFAULT_VIDEO_CLIP = "umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+DEFAULT_VIDEO_VAE = "wan_2.1_vae.safetensors"
+VIDEO_FPS = 16
+VIDEO_MAX_SECONDS = 5.0
+VIDEO_MIN_SECONDS = 1.0
+VIDEO_NEGATIVE = "blurry, distorted, flickering, jittery, low quality, watermark, text"
 UPLOAD_SUBFOLDER = "coco_in"
 MAX_REFERENCE_IMAGES = 3
 
@@ -49,6 +65,14 @@ ASPECT_SIZES: Dict[str, Tuple[int, int]] = {
     "square": (1024, 1024),
     "landscape": (1216, 832),
     "portrait": (832, 1216),
+}
+
+
+# Wan 2.1 480p buckets (multiples of 16): the clip follows the source image's shape.
+VIDEO_SIZES: Dict[str, Tuple[int, int]] = {
+    "square": (480, 480),
+    "landscape": (832, 480),
+    "portrait": (480, 832),
 }
 
 
@@ -92,6 +116,21 @@ def truthy(value: Any) -> bool:
 
 def new_seed() -> int:
     return random.randint(0, 2**48)
+
+
+def video_frames(seconds: float) -> int:
+    """Wan wants 4n+1 frames; this is the closest to ``seconds`` at VIDEO_FPS."""
+    return 4 * round(seconds * VIDEO_FPS / 4) + 1
+
+
+def video_size(width: int, height: int) -> Tuple[int, int]:
+    """Pick the 480p bucket whose shape is closest to the source image."""
+    ratio = width / height
+    if ratio > 1.2:
+        return VIDEO_SIZES["landscape"]
+    if ratio < 1 / 1.2:
+        return VIDEO_SIZES["portrait"]
+    return VIDEO_SIZES["square"]
 
 
 # --------------------------------------------------------------------------
@@ -208,6 +247,56 @@ def build_upscale(image_name: str, *, upscale_model: str) -> dict:
                "inputs": {"upscale_model": ["m", 0], "image": ["img", 0]}},
         "s": {"class_type": "SaveImage",
               "inputs": {"filename_prefix": "coco_up", "images": ["up", 0]}},
+    }
+
+
+def build_wan_i2v(
+    prompt: str,
+    image_name: str,
+    width: int,
+    height: int,
+    frames: int,
+    *,
+    unet: str,
+    lora: str,
+    clip: str,
+    vae: str,
+    steps: int,
+    seed: int,
+    negative: str = VIDEO_NEGATIVE,
+) -> dict:
+    """Wan 2.1 image-to-video with the lightx2v step-distill LoRA (cfg 1), saved as mp4."""
+    return {
+        "unet": {"class_type": "UNETLoader",
+                 "inputs": {"unet_name": unet, "weight_dtype": "default"}},
+        "lora": {"class_type": "LoraLoaderModelOnly",
+                 "inputs": {"model": ["unet", 0], "lora_name": lora, "strength_model": 1.0}},
+        "shift": {"class_type": "ModelSamplingSD3",
+                  "inputs": {"model": ["lora", 0], "shift": 5.0}},
+        "clip": {"class_type": "CLIPLoader",
+                 "inputs": {"clip_name": clip, "type": "wan"}},
+        "pos": {"class_type": "CLIPTextEncode",
+                "inputs": {"text": prompt, "clip": ["clip", 0]}},
+        "neg": {"class_type": "CLIPTextEncode",
+                "inputs": {"text": negative, "clip": ["clip", 0]}},
+        "vae": {"class_type": "VAELoader", "inputs": {"vae_name": vae}},
+        "img": {"class_type": "LoadImage", "inputs": {"image": image_name}},
+        "i2v": {"class_type": "WanImageToVideo",
+                "inputs": {"positive": ["pos", 0], "negative": ["neg", 0], "vae": ["vae", 0],
+                           "width": width, "height": height, "length": frames,
+                           "batch_size": 1, "start_image": ["img", 0]}},
+        "k": {"class_type": "KSampler",
+              "inputs": {"seed": seed, "steps": steps, "cfg": 1.0,
+                         "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0,
+                         "model": ["shift", 0], "positive": ["i2v", 0],
+                         "negative": ["i2v", 1], "latent_image": ["i2v", 2]}},
+        "d": {"class_type": "VAEDecode",
+              "inputs": {"samples": ["k", 0], "vae": ["vae", 0]}},
+        "mk": {"class_type": "CreateVideo",
+               "inputs": {"images": ["d", 0], "fps": VIDEO_FPS}},
+        "s": {"class_type": "SaveVideo",
+              "inputs": {"video": ["mk", 0], "filename_prefix": "video/coco",
+                         "format": "auto", "codec": "auto"}},
     }
 
 
@@ -435,3 +524,24 @@ def job_upscale(source: str) -> Tuple[str, dict]:
     name = upload_source(source)
     prompt_id, entry = run_workflow(build_upscale(name, upscale_model=upscale_model))
     return output_view_url(entry), {"prompt_id": prompt_id, "model": upscale_model}
+
+
+def job_video(prompt: str, source: str, width: int, height: int, seconds: float, *,
+              seed: Optional[int] = None) -> Tuple[str, dict]:
+    """Animate ``source`` (a path) into an mp4. Blocks until the clip is saved."""
+    name = upload_source(source)
+    frames = video_frames(seconds)
+    unet = env_str("COMFYUI_VIDEO_UNET", DEFAULT_VIDEO_UNET)
+    wf = build_wan_i2v(
+        prompt, name, width, height, frames,
+        unet=unet,
+        lora=env_str("COMFYUI_VIDEO_LORA", DEFAULT_VIDEO_LORA),
+        clip=env_str("COMFYUI_VIDEO_CLIP", DEFAULT_VIDEO_CLIP),
+        vae=env_str("COMFYUI_VIDEO_VAE", DEFAULT_VIDEO_VAE),
+        steps=env_int("COMFYUI_VIDEO_STEPS", 4),
+        seed=new_seed() if seed is None else seed,
+    )
+    prompt_id, entry = run_workflow(wf, timeout=env_float("COMFYUI_VIDEO_TIMEOUT", 900.0))
+    return output_view_url(entry), {"prompt_id": prompt_id, "model": unet, "width": width,
+                                    "height": height, "frames": frames, "fps": VIDEO_FPS,
+                                    "seconds": round((frames - 1) / VIDEO_FPS, 2)}

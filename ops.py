@@ -29,18 +29,18 @@ def hermes_home() -> Path:
     return Path(os.getenv("HERMES_HOME") or Path.home() / ".hermes")
 
 
-def cache_dir() -> Path:
-    d = hermes_home() / "cache" / "images"
+def cache_dir(folder: str = "images") -> Path:
+    d = hermes_home() / "cache" / folder
     d.mkdir(parents=True, exist_ok=True)
     return d
 
 
-def out_path(out: Optional[str], prefix: str, ext: str = "png") -> Path:
+def out_path(out: Optional[str], prefix: str, ext: str = "png", folder: str = "images") -> Path:
     if out:
         p = Path(out).expanduser().resolve()
         p.parent.mkdir(parents=True, exist_ok=True)
         return p
-    return cache_dir() / f"{prefix}_{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}.{ext}"
+    return cache_dir(folder) / f"{prefix}_{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}.{ext}"
 
 
 def load_env_file() -> None:
@@ -210,3 +210,18 @@ def op_upscale(image: str, *, out: Optional[str] = None) -> dict:
     dest = cc.download(view, out_path(out, "comfyui_up"))
     w, h = image_size(dest)
     return {"success": True, "image": str(dest), "width": w, "height": h, **extra}
+
+
+def op_video(image: str, prompt: str, *, seconds: float = 2.0, seed: Optional[int] = None,
+             out: Optional[str] = None) -> dict:
+    """Animate a still image into a short mp4 (Wan 2.1 image-to-video)."""
+    src = require_file(image)
+    if not prompt.strip():
+        raise cc.ComfyError("prompt is empty: describe the motion", "invalid_input")
+    if not cc.VIDEO_MIN_SECONDS <= seconds <= cc.VIDEO_MAX_SECONDS:
+        raise cc.ComfyError(f"seconds must be between {cc.VIDEO_MIN_SECONDS:g} and "
+                            f"{cc.VIDEO_MAX_SECONDS:g} (got {seconds:g})", "invalid_input")
+    width, height = cc.video_size(*image_size(src))
+    view, extra = cc.job_video(prompt, str(src), width, height, seconds, seed=seed)
+    dest = cc.download(view, out_path(out, "comfyui_video", "mp4", folder="videos"))
+    return {"success": True, "video": str(dest), **extra}

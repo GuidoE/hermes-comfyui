@@ -7,8 +7,9 @@
     hermes img inpaint IMG -m MASK -p "..." [--feather PX] [-o OUT]
     hermes img rembg IMG [--matting] [--model NAME] [-o OUT]
     hermes img upscale IMG [-o OUT]
+    hermes img video IMG -p "the motion" [--seconds 1-5] [--seed N] [-o OUT.mp4]
 
-Every command prints one JSON line with ``"image": "/abs/path"``.
+Every command prints one JSON line with ``"image": "/abs/path"`` (``"video"`` for ``video``).
 Standalone (no Hermes CLI): ``python <plugin dir>/cli.py <command> ...`` with the
 Hermes venv python; reads COMFYUI_* / REMBG_* from $HERMES_HOME/.env.
 """
@@ -77,6 +78,13 @@ def register_cli(parser: argparse.ArgumentParser) -> None:
     p.add_argument("image")
     p.add_argument("-o", "--out")
 
+    p = sub.add_parser("video", help="animate an image into an mp4 (Wan 2.1)")
+    p.add_argument("image")
+    p.add_argument("-p", "--prompt", required=True, help="the motion to apply")
+    p.add_argument("--seconds", type=float, default=2.0, help="clip length, 1-5 (default 2)")
+    p.add_argument("--seed", type=int)
+    p.add_argument("-o", "--out")
+
     parser.set_defaults(func=img_command)
 
 
@@ -95,6 +103,9 @@ def img_command(args: argparse.Namespace) -> int:
         return _guard(ops.op_rembg, args.image, model=args.model, matting=args.matting, out=args.out)
     if c == "upscale":
         return _guard(ops.op_upscale, args.image, out=args.out)
+    if c == "video":
+        return _guard(ops.op_video, args.image, args.prompt, seconds=args.seconds,
+                      seed=args.seed, out=args.out)
     return _emit({"success": False, "error": f"unknown command {c}"})
 
 

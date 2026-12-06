@@ -211,3 +211,118 @@ def test_a_finished_edit_survives_a_failed_upscale_download(tmp_path, monkeypatc
         assert Path(result["image"]).read_bytes() == picture
     finally:
         server.shutdown()
+
+
+# --- image-to-video (Wan 2.1 on the same ComfyUI server) ---
+
+WAN = dict(unet="wan.safetensors", lora="lightx2v.safetensors", clip="umt5.safetensors",
+           vae="wan_vae.safetensors", steps=4, seed=9)
+
+
+def test_video_frames_follow_wan_four_n_plus_one():
+    assert cc.video_frames(2) == 33 and cc.video_frames(1) == 17 and cc.video_frames(5) == 81
+    assert all((cc.video_frames(s / 2) - 1) % 4 == 0 for s in range(2, 11))
+
+
+def test_video_size_buckets_by_the_source_shape():
+    assert cc.video_size(1024, 1024) == (480, 480)
+    assert cc.video_size(1216, 832) == (832, 480)
+    assert cc.video_size(832, 1216) == (480, 832)
+    assert cc.video_size(1100, 1000) == (480, 480)   # nearly square stays square
+
+
+def test_wan_graph_shape():
+    wf = cc.build_wan_i2v("it turns", "in/cube.png", 480, 480, 33, **WAN)
+    _links(wf)
+    by_class = {n["class_type"]: n for n in wf.values()}
+    assert by_class["LoadImage"]["inputs"]["image"] == "in/cube.png"
+    i2v = by_class["WanImageToVideo"]["inputs"]
+    assert (i2v["width"], i2v["height"], i2v["length"]) == (480, 480, 33)
+    assert by_class["KSampler"]["inputs"]["steps"] == 4 and by_class["KSampler"]["inputs"]["cfg"] == 1.0
+    assert by_class["CLIPLoader"]["inputs"]["type"] == "wan"
+    assert by_class["CLIPTextEncode"]["inputs"]["text"] in ("it turns", cc.VIDEO_NEGATIVE)
+    assert by_class["CreateVideo"]["inputs"]["fps"] == cc.VIDEO_FPS
+    assert by_class["SaveVideo"]["inputs"]["filename_prefix"].startswith("video/")
+
+
+def test_video_job_uploads_builds_and_uses_the_video_timeout(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(cc, "upload_source", lambda src: "coco_in/cube_ab.png")
+
+    def fake_run(wf, *, timeout=None):
+        seen["wf"], seen["timeout"] = wf, timeout
+        return "pid", {"outputs": {"13": {"images": [{"filename": "v.mp4", "subfolder": "video", "type": "output"}]}}}
+
+    monkeypatch.setattr(cc, "run_workflow", fake_run)
+    monkeypatch.setenv("COMFYUI_URL", "http://nas:8188")
+    monkeypatch.setenv("COMFYUI_VIDEO_TIMEOUT", "777")
+    view, extra = cc.job_video("it turns", "/x/cube.png", 832, 480, 3, seed=5)
+    assert view.startswith("http://nas:8188/view?") and "v.mp4" in view
+    assert seen["timeout"] == 777
+    assert extra["frames"] == 49 and extra["width"] == 832 and extra["seconds"] == 3.0
+    assert any(n["class_type"] == "WanImageToVideo" and n["inputs"]["length"] == 49 for n in seen["wf"].values())
+
+
+def test_op_video_rejects_bad_input_before_touching_the_server(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMFYUI_URL", "http://127.0.0.1:1")
+    pic = tmp_path / "p.png"; Image.new("RGB", (64, 64)).save(pic)
+    for kwargs in ({"image": str(tmp_path / "nope.png"), "prompt": "x"},
+                   {"image": str(pic), "prompt": "  "},
+                   {"image": str(pic), "prompt": "x", "seconds": 0.2},
+                   {"image": str(pic), "prompt": "x", "seconds": 60}):
+        with pytest.raises(cc.ComfyError) as err:
+            ops.op_video(**kwargs)
+        assert err.value.error_type == "invalid_input", kwargs
+
+
+def test_op_video_saves_the_clip_under_cache_videos(tmp_path, monkeypatch):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    clip = b"\x00\x00\x00\x18ftypmp42fake-clip"
+
+    class View(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200); self.end_headers(); self.wfile.write(clip)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), View)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+        pic = tmp_path / "wide.png"; Image.new("RGB", (1216, 832)).save(pic)
+        calls = {}
+
+        def fake_job(prompt, source, width, height, seconds, *, seed=None):
+            calls.update(width=width, height=height, seconds=seconds)
+            return f"http://127.0.0.1:{server.server_port}/view?filename=v.mp4", {"prompt_id": "p", "frames": 33}
+
+        monkeypatch.setattr(cc, "job_video", fake_job)
+        result = ops.op_video(str(pic), "it turns")
+        assert result["success"] is True and result["frames"] == 33
+        assert Path(result["video"]).read_bytes() == clip
+        assert Path(result["video"]).parent == tmp_path / "home" / "cache" / "videos"
+        assert Path(result["video"]).suffix == ".mp4"
+        assert (calls["width"], calls["height"]) == (832, 480)
+    finally:
+        server.shutdown()
+
+
+def test_video_tool_is_registered_and_reports_missing_files(tmp_path, monkeypatch):
+    assert "image_to_video" in [t[0] for t in tools.TOOLS]
+    props = tools.VIDEO_SCHEMA["parameters"]["properties"]
+    assert {"image_path", "prompt", "seconds"} <= set(props)
+    assert tools.VIDEO_SCHEMA["parameters"]["required"] == ["image_path", "prompt"]
+    monkeypatch.setenv("COMFYUI_URL", "http://127.0.0.1:1")
+    out = json.loads(tools.handle_video({"image_path": str(tmp_path / "nope.png"), "prompt": "x"}))
+    assert out["success"] is False and out["error_type"] == "invalid_input"
+
+
+def test_cli_parses_the_video_command():
+    parser = __import__("argparse").ArgumentParser()
+    cli.register_cli(parser)
+    ns = parser.parse_args(["video", "a.png", "-p", "it turns", "--seconds", "3", "--seed", "4"])
+    assert ns.func is cli.img_command and ns.img_command == "video"
+    assert ns.seconds == 3.0 and ns.seed == 4
